@@ -3,6 +3,7 @@
 An AI-powered Deepfake Detection System that analyzes images and videos to identify whether the given media is **REAL or FAKE** using Deep Learning and Computer Vision.
 
 The application provides a web interface where users can upload images or videos and receive prediction results from a trained deep learning model.
+Deployment link ->https://deepfakeimageandvideodetection.netlify.app/
 
 ## 🚀 Features
 
