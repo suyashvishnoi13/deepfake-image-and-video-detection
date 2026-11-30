@@ -1,6 +1,6 @@
-
 import os
 import io
+import gc
 
 from fastapi import (
     FastAPI,
@@ -8,9 +8,7 @@ from fastapi import (
     UploadFile,
     HTTPException
 )
-
 from fastapi.middleware.cors import CORSMiddleware
-
 from PIL import Image, UnidentifiedImageError
 
 from .predictor import predict, predict_video_frames
@@ -31,7 +29,7 @@ frontend_origins = os.getenv(
 )
 
 allowed_origins = [
-    origin.strip()
+    origin.strip().rstrip("/")
     for origin in frontend_origins.split(",")
     if origin.strip()
 ]
@@ -39,6 +37,7 @@ allowed_origins = [
 app.add_middleware(
     CORSMiddleware,
     allow_origins=allowed_origins,
+    allow_origin_regex=r"https://.*\.netlify\.app",
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -47,14 +46,13 @@ app.add_middleware(
 
 # FILE SIZE LIMITS
 MAX_IMAGE_SIZE = 20 * 1024 * 1024
-
 MAX_VIDEO_SIZE = 100 * 1024 * 1024
 
 
-# HOME ROUTE
+# HOME ROUTE (Supports Render's HEAD / health check)
 @app.get("/")
+@app.head("/")
 def home():
-
     return {
         "message": "Deepfake Detection API is running",
         "status": "healthy"
@@ -64,7 +62,6 @@ def home():
 # IMAGE PREDICTION
 @app.post("/predict")
 async def predict_image(file: UploadFile = File(...)):
-
     contents = await file.read()
 
     if not contents:
@@ -79,8 +76,8 @@ async def predict_image(file: UploadFile = File(...)):
             detail="Image must be smaller than 20 MB."
         )
 
+    image = None
     try:
-
         image = Image.open(
             io.BytesIO(contents)
         ).convert("RGB")
@@ -88,16 +85,13 @@ async def predict_image(file: UploadFile = File(...)):
         return predict(image)
 
     except UnidentifiedImageError:
-
         raise HTTPException(
             status_code=400,
             detail="Invalid image file."
         )
 
     except Exception as e:
-
         print("Image prediction error:", str(e))
-
         raise HTTPException(
             status_code=500,
             detail="Image prediction failed."
@@ -105,12 +99,13 @@ async def predict_image(file: UploadFile = File(...)):
 
     finally:
         await file.close()
+        del contents, image
+        gc.collect()
 
 
 # VIDEO PREDICTION
 @app.post("/predict-video")
 async def predict_video(file: UploadFile = File(...)):
-
     allowed_extensions = (
         ".mp4",
         ".mov",
@@ -119,11 +114,9 @@ async def predict_video(file: UploadFile = File(...)):
     )
 
     filename = file.filename or ""
-
     extension = os.path.splitext(filename)[1].lower()
 
     if extension not in allowed_extensions:
-
         raise HTTPException(
             status_code=400,
             detail="Unsupported video format."
@@ -138,34 +131,29 @@ async def predict_video(file: UploadFile = File(...)):
         )
 
     if len(contents) > MAX_VIDEO_SIZE:
-
         raise HTTPException(
             status_code=413,
             detail="Video must be smaller than 100 MB."
         )
 
+    frames = None
     try:
-
         frames = extract_video_frames(
             contents,
             suffix=extension
         )
 
         result = predict_video_frames(frames)
-
         return result
 
     except ValueError as e:
-
         raise HTTPException(
             status_code=400,
             detail=str(e)
         )
 
     except Exception as e:
-
         print("Video prediction error:", str(e))
-
         raise HTTPException(
             status_code=500,
             detail="Video prediction failed."
@@ -173,3 +161,5 @@ async def predict_video(file: UploadFile = File(...)):
 
     finally:
         await file.close()
+        del contents, frames
+        gc.collect()
