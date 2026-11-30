@@ -1,4 +1,4 @@
-
+import gc
 import torch
 import numpy as np
 from PIL import Image
@@ -24,20 +24,19 @@ transform = transforms.Compose([
 
 # IMAGE PREDICTION
 def predict(image: Image.Image):
-
-    image = transform(image.convert("RGB"))
-    image = image.unsqueeze(0).to(DEVICE)
+    tensor = transform(image.convert("RGB")).unsqueeze(0).to(DEVICE)
 
     with torch.inference_mode():
-        output = image_model(image)
+        output = image_model(tensor)
         probabilities = torch.softmax(output, dim=1)
 
     real_score = probabilities[0][0].item() * 100
     fake_score = probabilities[0][1].item() * 100
 
-    prediction = (
-        "REAL" if real_score >= fake_score else "FAKE"
-    )
+    del tensor, output, probabilities
+    gc.collect()
+
+    prediction = "REAL" if real_score >= fake_score else "FAKE"
 
     return {
         "prediction": prediction,
@@ -49,17 +48,14 @@ def predict(image: Image.Image):
 
 # VIDEO PREDICTION
 def predict_video_frames(frames):
-
     if not frames:
         raise ValueError("No frames available for prediction.")
 
     all_probabilities = []
-    BATCH_SIZE = 8
+    BATCH_SIZE = 2
 
     with torch.inference_mode():
-
         for i in range(0, len(frames), BATCH_SIZE):
-
             batch_frames = frames[i:i + BATCH_SIZE]
 
             tensors = torch.stack([
@@ -68,13 +64,12 @@ def predict_video_frames(frames):
             ]).to(DEVICE)
 
             outputs = video_model(tensors)
+            probabilities = torch.softmax(outputs, dim=1).cpu()
+            all_probabilities.append(probabilities)
 
-            probabilities = torch.softmax(outputs, dim=1)
-
-            all_probabilities.append(probabilities.cpu())
+            del tensors, outputs, probabilities
 
     probabilities = torch.cat(all_probabilities, dim=0)
-
     fake_scores = probabilities[:, 1].numpy() * 100
 
     average_fake = float(np.mean(fake_scores))
@@ -89,7 +84,7 @@ def predict_video_frames(frames):
         else "REAL"
     )
 
-    return {
+    result = {
         "prediction": prediction,
         "confidence": round(max(real_score, fake_score), 2),
         "authenticity_percentage": round(real_score, 2),
@@ -101,3 +96,8 @@ def predict_video_frames(frames):
             round(float(x), 2) for x in fake_scores
         ]
     }
+
+    del all_probabilities, probabilities
+    gc.collect()
+
+    return result
